@@ -10,7 +10,7 @@
   'use strict';
 
   const STORAGE_API_KEY = 'gmr-dsr-api-base';
-  const STORAGE_COMPANY_KEY = 'gmr-dsr-company-id';
+  const LOCKED_COMPANY_ID = 'b91bb949-4f51-407a-b122-c4b3e61951c1';
   const POLL_MS = 5000;
   const MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
 
@@ -38,7 +38,7 @@
     {
       value: 'Employees',
       label: 'Employee or former employee',
-      desc: 'staff of {company}',
+      desc: 'current or former staff',
     },
   ];
 
@@ -132,9 +132,7 @@
       otpBypassed: false,
       bypassToken: '',
     },
-    companies: [],
-    companyId: '',
-    companyName: '',
+    companyId: LOCKED_COMPANY_ID,
     portalConfig: null,
     portalConfigSig: '',
     portalConfigVersion: 1,
@@ -215,24 +213,6 @@
     return json;
   }
 
-  function pickDefaultCompany(companies) {
-    if (!companies || !companies.length) return '';
-    try {
-      const qsId = new URLSearchParams(location.search).get('companyId');
-      if (qsId && companies.some((c) => c.id === qsId)) return qsId;
-    } catch {
-      /* ignore */
-    }
-    try {
-      const saved = localStorage.getItem(STORAGE_COMPANY_KEY);
-      if (saved && companies.some((c) => c.id === saved)) return saved;
-    } catch {
-      /* ignore */
-    }
-    const gmr = companies.find((c) => /gmr|delhi duty free|ddf/i.test(c.name));
-    return (gmr || companies[0]).id;
-  }
-
   function mixWhite(hex, pct) {
     const clean = String(hex || '').replace('#', '');
     if (!/^[0-9a-f]{6}$/i.test(clean)) return '#f6eef1';
@@ -254,32 +234,18 @@
     if (brand.secondary) root.style.setProperty('--bs', brand.secondary);
   }
 
-  function activeCompanyName() {
-    const matched = state.companies.find((c) => c.id === state.companyId);
-    if (matched) return matched.name;
-    if (state.companyName) return state.companyName;
-    return (state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name) || 'Delhi Duty Free';
+  function storefrontBrandName() {
+    const raw = state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name;
+    if (raw && !/^\s*gmr\s+consent\s+sandbox\s*$/i.test(raw)) return raw;
+    return 'Delhi Duty Free';
   }
 
   async function loadPortalConfig(forceRender) {
     try {
-      let queryCompanyId = state.companyId;
-      if (!queryCompanyId) {
-        try {
-          queryCompanyId = new URLSearchParams(location.search).get('companyId') || '';
-        } catch {
-          queryCompanyId = '';
-        }
-      }
-      const qs = queryCompanyId ? `?companyId=${encodeURIComponent(queryCompanyId)}` : '';
+      const qs = `?companyId=${encodeURIComponent(LOCKED_COMPANY_ID)}`;
       const payload = await api(`/api/public/dsar/portal-config${qs}`);
       if (!payload || !payload.published) return;
-      if (!state.companyId && payload.companyId) {
-        state.companyId = payload.companyId;
-      }
-      if (payload.companyName) {
-        state.companyName = payload.companyName;
-      }
+      state.companyId = LOCKED_COMPANY_ID;
       const nextSig = JSON.stringify(payload.published);
       const changed = nextSig !== state.portalConfigSig;
       state.portalConfig = payload.published;
@@ -321,26 +287,18 @@
     }
   }
 
-  async function loadPortalData(includeCompanies) {
+  async function loadPortalData(refreshMeta) {
     if (!state.account) return;
     const calls = [
       api('/api/public/dsar/requests'),
       api('/api/public/dsar/communications'),
     ];
-    if (includeCompanies) calls.push(api('/api/public/dsar/companies'));
-    const [reqRes, comRes, coRes] = await Promise.all(calls);
+    const [reqRes, comRes] = await Promise.all(calls);
     state.requests = (reqRes && reqRes.requests) || [];
     state.communications = (comRes && comRes.communications) || [];
-    if (includeCompanies && coRes) {
-      state.companies = coRes.companies || [];
-      if (!state.companyId || !state.companies.some((c) => c.id === state.companyId)) {
-        state.companyId = pickDefaultCompany(state.companies);
-        if (state.companyId) {
-          try { localStorage.setItem(STORAGE_COMPANY_KEY, state.companyId); } catch {}
-        }
-      }
+    if (refreshMeta) {
       await Promise.all([
-        loadNominationDrive(state.companyId),
+        loadNominationDrive(LOCKED_COMPANY_ID),
         loadPortalConfig(false),
       ]);
     }
@@ -469,7 +427,7 @@
 
   function accountShell(activeRoute, breadcrumbLabel, innerHtml) {
     const acct = state.account;
-    const brandName = (state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name) || 'Delhi Duty Free';
+    const brandName = storefrontBrandName();
     const whoName = acct ? acct.fullName : brandName;
     const whoSub = acct ? acct.email : 'Sign in to manage DSR requests';
     return `<div class="ddf-crumb"><a data-go="home">Home</a> › <a data-go="dsr-rights">My Account</a> › ${esc(breadcrumbLabel)}</div>
@@ -682,7 +640,7 @@
     return list.filter((f) => f.on !== false);
   }
 
-  function renderDynamicField(field, coLabel) {
+  function renderDynamicField(field) {
     const f = state.form;
     const star = field.req ? ' <span style="color:#b91c1c">*</span>' : '';
     if (field.k === 'as') {
@@ -706,10 +664,9 @@
         <div class="dsr-two dsr-cat-grid">
           ${DATA_SUBJECT_CATEGORIES.map((cat) => {
             const checked = f.categories.includes(cat.value);
-            const desc = cat.desc.replace('{company}', coLabel);
             return `<label class="dsr-opt dsr-cat-card ${checked ? 'on' : ''}">
               <input type="checkbox" data-dsr-cat="${esc(cat.value)}" ${checked ? 'checked' : ''} />
-              <span><b>${esc(cat.label)}</b><small>${esc(desc)}</small></span>
+              <span><b>${esc(cat.label)}</b><small>${esc(cat.desc)}</small></span>
             </label>`;
           }).join('')}
         </div>
@@ -778,7 +735,6 @@
     const cfgForm = (pc && pc.form) || {};
     const tiles = effectivePortalTiles();
     const tile = tiles.find((t) => t.k === f.kind) || DEFAULT_RIGHT_CARDS.find((t) => t.k === f.kind);
-    const coLabel = activeCompanyName();
     const typeSla = (pc && pc.types && pc.types[f.kind]) || { days: 90 };
     const fields = effectiveFormFields(f.kind);
 
@@ -806,10 +762,10 @@
         <span class="dsr-status-tag">${esc(typeSla.days)}-day response limit</span>
       </div>
       <p class="ddf-sub"><b>${esc((tile && tile.label) || '')}</b>${tile && tile.desc ? ` · ${esc(tile.desc)}` : ''}</p>
-      ${fields.map((field) => renderDynamicField(field, coLabel)).join('')}
+      ${fields.map((field) => renderDynamicField(field)).join('')}
       <div class="dsr-field">
         <div class="dsr-lbl">Your details</div>
-        <div class="dsr-idbox"><b>${esc(state.account.fullName)}</b> · ${esc(state.account.email)} · ${esc(coLabel)}<br><span style="color:#15803d;font-weight:800;font-size:11.5px">✓ VERIFIED</span> by your signed-in account.</div>
+        <div class="dsr-idbox"><b>${esc(state.account.fullName)}</b> · ${esc(state.account.email)}<br><span style="color:#15803d;font-weight:800;font-size:11.5px">✓ VERIFIED</span> by your signed-in account.</div>
       </div>
       ${captchaHtml}
       <label class="dsr-opt ${f.declaration ? 'on' : ''}" style="margin-top:18px">
@@ -817,10 +773,10 @@
         <span>I confirm I am the data principal, or a nominee entitled to act for them, and that these details are correct.</span>
       </label>
       <div class="dsr-actions">
-        <button type="submit" class="dsr-btn" style="background:${esc(submitBg)};border-color:${esc(submitBg)};color:${esc(submitText)}" ${state.busy || !state.companyId ? 'disabled' : ''}>${state.busy ? 'Submitting…' : esc(submitLabel)}</button>
+        <button type="submit" class="dsr-btn" style="background:${esc(submitBg)};border-color:${esc(submitBg)};color:${esc(submitText)}" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Submitting…' : esc(submitLabel)}</button>
         ${showReset ? `<button type="button" class="dsr-btn-o" id="dsrCancelFormBtn">${esc(resetLabel)}</button>` : ''}
       </div>
-      <p class="dsr-help" style="margin-top:12px;margin-bottom:0">We use these details only to handle your request and keep a record of it. ${esc(coLabel)} is responsible for your request. Dutro, our privacy platform provider, processes it on our behalf.</p>
+      <p class="dsr-help" style="margin-top:12px;margin-bottom:0">We use these details only to handle your request and keep a record of it. Dutro, our privacy platform provider, processes it on our behalf.</p>
     </form>`;
   }
 
@@ -932,8 +888,7 @@
       return accountShell('dsr-requests', 'My privacy requests', `${intro}${renderBanners()}${renderAuthGate()}`);
     }
 
-    const filterByCo = Boolean(state.companyId);
-    const visReqs = filterByCo ? state.requests.filter((r) => r.companyId === state.companyId) : state.requests;
+    const visReqs = state.requests.filter((r) => !r.companyId || r.companyId === LOCKED_COMPANY_ID);
 
     const toolbar = `<div class="dsr-toolbar">
       <div class="dsr-section-title">Requests (${visReqs.length})</div>
@@ -966,7 +921,6 @@
           <div class="mb">
             <div class="dsr-kv">
               <span>Request Type</span><b>${esc(requestTypeLabel(r))}</b>
-              <span>Organization</span><b>${esc(r.companyName || activeCompanyName())}</b>
               <span>Current Stage</span><b>${esc(r.stage)}</b>
               <span>Status</span><b>${esc(r.status)}</b>
               <span>Submitted</span><b>${esc(r.submitted)}</b>
@@ -1402,7 +1356,7 @@
           || '';
 
         const body = {
-          companyId: state.companyId,
+          companyId: LOCKED_COMPANY_ID,
           requestType: f.kind,
           dataSubjectCategories: f.categories,
           requesterCapacity: f.capacity,
@@ -1416,7 +1370,6 @@
           nominationCertificateUploaded: f.capacity === 'nominee' ? f.nominationUploaded : undefined,
         };
 
-        const coName = activeCompanyName();
         state.busy = true;
         rerender();
         try {
@@ -1429,7 +1382,6 @@
             kind: 'request',
             id: r.id,
             typeLabel: requestTypeLabel(r),
-            companyName: r.companyName || coName,
             submitted: r.submitted,
             deadline: r.deadline,
           };
@@ -1473,7 +1425,9 @@
       return route === 'dsr-rights' || route === 'dsr-requests';
     },
     getBrand() {
-      return (state.portalConfig && state.portalConfig.brand) || null;
+      const brand = state.portalConfig && state.portalConfig.brand;
+      if (!brand) return null;
+      return { ...brand, name: storefrontBrandName() };
     },
     getPortalTitle: portalTitle,
     renderBannerZone,
