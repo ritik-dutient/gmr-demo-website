@@ -517,8 +517,7 @@
     const isReg = state.authTab === 'register';
     const demoHint = isDemoHost()
       ? `<div class="dsr-dev-hint">
-          <span><b>Demo account:</b> <code>ritek@dutientlabs.ai</code> / <code>12345678</code></span>
-          <button type="button" class="dsr-link-btn" id="dsrFillSeed">Fill demo credentials</button>
+          <span><b>Demo accounts:</b> <code>ritek@dutientlabs.ai</code> (<button type="button" class="dsr-link-btn" data-dsr-seed-email="ritek@dutientlabs.ai">Fill</button>) · <code>rahul@dutient.ai</code> (<button type="button" class="dsr-link-btn" data-dsr-seed-email="rahul@dutient.ai">Fill</button>) · pass <code>12345678</code></span>
         </div>`
       : '';
 
@@ -1058,16 +1057,15 @@
       };
     });
 
-    const seedBtn = root.querySelector('#dsrFillSeed');
-    if (seedBtn) {
+    root.querySelectorAll('[data-dsr-seed-email]').forEach((seedBtn) => {
       seedBtn.onclick = () => {
         state.authTab = 'login';
-        state.authForm.email = 'ritek@dutientlabs.ai';
+        state.authForm.email = seedBtn.dataset.dsrSeedEmail || 'ritek@dutientlabs.ai';
         state.authForm.password = '12345678';
         state.error = '';
         rerender();
       };
-    }
+    });
 
     const bindInput = (sel, target, key) => {
       const el = root.querySelector(sel);
