@@ -1,10 +1,10 @@
 /* ============================================================================
    GMR / Delhi Duty Free — Live Data Principal Rights (DSR) Module
-   Calls the real dpo-assistant-ingestor /api/public/dsar/* API with
-   credentials:'include' (dsar_session_customer HttpOnly cookie).
-   - Automatically targets http(s)://<hostname>:8090 when served locally.
-   - Syncs live Branding, Banners, Portal Layout, Dynamic Intake Forms,
-     SLAs, and Email settings from GET /api/public/dsar/portal-config.
+   Calls dpo-assistant-ingestor /api/public/dsar/* with credentials:'include'.
+   - Local dev: targets http(s)://<hostname>:8090
+   - Vercel / deployed HTTPS: uses same-origin '' (proxied via vercel.json)
+   - Syncs live Branding, Banners, Portal Layout, Dynamic Intake Forms & SLAs
+     from GET /api/public/dsar/portal-config.
    ============================================================================ */
 (function () {
   'use strict';
@@ -12,7 +12,6 @@
   const STORAGE_API_KEY = 'gmr-dsr-api-base';
   const STORAGE_COMPANY_KEY = 'gmr-dsr-company-id';
   const POLL_MS = 5000;
-  const CHAT_POLL_MS = 4000;
   const MAX_EVIDENCE_BYTES = 2 * 1024 * 1024;
 
   const DATA_SUBJECT_CATEGORIES = [
@@ -47,22 +46,22 @@
     {
       k: 'access',
       section: 'SECTION 11',
-      label: 'Get a summary of my data',
-      desc: 'See what personal data we hold about you and how we use it.',
+      label: 'Access a summary of my data',
+      desc: 'A summary of the personal data we process about you, the processing activities, and who we have shared it with.',
       on: true,
     },
     {
       k: 'correction',
       section: 'SECTION 12',
       label: 'Correct or update my data',
-      desc: 'Fix details that are wrong, incomplete or out of date.',
+      desc: 'Correct inaccurate data, complete incomplete data, or update it.',
       on: true,
     },
     {
       k: 'erasure',
       section: 'SECTION 12',
       label: 'Erase my data',
-      desc: 'Ask us to delete personal data we no longer need.',
+      desc: 'Erase data we no longer need, unless the law requires us to keep it.',
       on: true,
     },
   ];
@@ -84,6 +83,10 @@
     );
   }
 
+  function isDemoHost() {
+    return isLocalHost() || location.hostname.endsWith('.vercel.app');
+  }
+
   function resolveApiBase() {
     try {
       const qs = new URLSearchParams(location.search);
@@ -99,14 +102,15 @@
       /* ignore storage errors */
     }
     if (typeof window.__GMR_DSAR_API_BASE__ === 'string' && window.__GMR_DSAR_API_BASE__.trim()) {
-      return window.__Gmr_DSAR_API_BASE__ || window.__GMR_DSAR_API_BASE__.trim().replace(/\/$/, '');
+      return window.__GMR_DSAR_API_BASE__.trim().replace(/\/$/, '');
     }
     if (isLocalHost()) {
       const proto = location.protocol === 'file:' ? 'http:' : location.protocol;
       const host = location.hostname || 'localhost';
       return `${proto}//${host}:8090`;
     }
-    return 'https://backend-oci-stage.dutientlabs.ai';
+    // Same-origin so Vercel rewrites proxy /api/public/dsar/* without CORS or cross-site cookie blocks.
+    return '';
   }
 
   const state = {
@@ -130,22 +134,19 @@
     },
     companies: [],
     companyId: '',
+    companyName: '',
     portalConfig: null,
     portalConfigSig: '',
     portalConfigVersion: 1,
-    bannerLang: 'en',
     bannerDismissed: false,
     nominationDriveUrl: '',
     requests: [],
     communications: [],
-    chatInbox: [],
     notificationsOpen: false,
     ack: null,
     form: freshForm(),
     pollTimer: null,
     configPollTimer: null,
-    chatTimer: null,
-    activeChat: null,
     helpers: null,
   };
 
@@ -156,8 +157,8 @@
       categories: ['Customers'],
       description: '',
       channel: 'account', // 'account' | 'sms'
-      custom: {}, // key -> string
-      customFiles: {}, // key -> { name, size }
+      custom: {},
+      customFiles: {},
       nomineeRelation: '',
       nomineeEmail: '',
       nomineeCodeSent: false,
@@ -232,8 +233,13 @@
     return (gmr || companies[0]).id;
   }
 
-  function selectedCompany() {
-    return state.companies.find((c) => c.id === state.companyId) || null;
+  function mixWhite(hex, pct) {
+    const clean = String(hex || '').replace('#', '');
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return '#f6eef1';
+    const r = Math.round(parseInt(clean.slice(0, 2), 16) + (255 - parseInt(clean.slice(0, 2), 16)) * pct);
+    const g = Math.round(parseInt(clean.slice(2, 4), 16) + (255 - parseInt(clean.slice(2, 4), 16)) * pct);
+    const b = Math.round(parseInt(clean.slice(4, 6), 16) + (255 - parseInt(clean.slice(4, 6), 16)) * pct);
+    return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
   }
 
   function applyBrandCssVars() {
@@ -241,17 +247,38 @@
     const brand = pc && pc.brand;
     const root = document.documentElement;
     if (!root || !brand) return;
-    if (brand.primary) root.style.setProperty('--bp', brand.primary);
+    if (brand.primary) {
+      root.style.setProperty('--bp', brand.primary);
+      root.style.setProperty('--bpt', mixWhite(brand.primary, 0.92));
+    }
     if (brand.secondary) root.style.setProperty('--bs', brand.secondary);
+  }
+
+  function activeCompanyName() {
+    const matched = state.companies.find((c) => c.id === state.companyId);
+    if (matched) return matched.name;
+    if (state.companyName) return state.companyName;
+    return (state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name) || 'Delhi Duty Free';
   }
 
   async function loadPortalConfig(forceRender) {
     try {
-      const qs = state.companyId ? `?companyId=${encodeURIComponent(state.companyId)}` : '';
+      let queryCompanyId = state.companyId;
+      if (!queryCompanyId) {
+        try {
+          queryCompanyId = new URLSearchParams(location.search).get('companyId') || '';
+        } catch {
+          queryCompanyId = '';
+        }
+      }
+      const qs = queryCompanyId ? `?companyId=${encodeURIComponent(queryCompanyId)}` : '';
       const payload = await api(`/api/public/dsar/portal-config${qs}`);
       if (!payload || !payload.published) return;
       if (!state.companyId && payload.companyId) {
         state.companyId = payload.companyId;
+      }
+      if (payload.companyName) {
+        state.companyName = payload.companyName;
       }
       const nextSig = JSON.stringify(payload.published);
       const changed = nextSig !== state.portalConfigSig;
@@ -299,13 +326,11 @@
     const calls = [
       api('/api/public/dsar/requests'),
       api('/api/public/dsar/communications'),
-      api('/api/public/dsar/messages'),
     ];
     if (includeCompanies) calls.push(api('/api/public/dsar/companies'));
-    const [reqRes, comRes, msgRes, coRes] = await Promise.all(calls);
+    const [reqRes, comRes, coRes] = await Promise.all(calls);
     state.requests = (reqRes && reqRes.requests) || [];
     state.communications = (comRes && comRes.communications) || [];
-    state.chatInbox = (msgRes && msgRes.inbox) || [];
     if (includeCompanies && coRes) {
       state.companies = coRes.companies || [];
       if (!state.companyId || !state.companies.some((c) => c.id === state.companyId)) {
@@ -361,30 +386,17 @@
       window.clearInterval(state.pollTimer);
       state.pollTimer = null;
     }
-    stopChatPolling();
-  }
-
-  function stopChatPolling() {
-    if (state.chatTimer) {
-      window.clearInterval(state.chatTimer);
-      state.chatTimer = null;
-    }
   }
 
   function unreadNotifCount() {
     return state.communications.filter((c) => !c.read).length;
   }
 
-  function unreadChatFor(requestId) {
-    const row = state.chatInbox.find((r) => r.requestId === requestId);
-    return row ? row.unreadCount : 0;
-  }
-
   function looksLikeEmail(value) {
     return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
   }
 
-  /* ================= Published Banner Rendering ================= */
+  /* ================= Published Banner Rendering (English only, v2 UI) ================= */
   function shouldShowBannerOnRoute(banner, route) {
     if (!banner || banner.mode === 'off' || state.bannerDismissed) return false;
     if (banner.where === 'all') return true;
@@ -396,76 +408,79 @@
 
   function bannerBgStyle(banner) {
     if (banner.grad && banner.bg1 && banner.bg2) {
-      return `background:linear-gradient(125deg,${banner.bg1},${banner.bg2})`;
+      return `background:linear-gradient(120deg,${banner.bg1},${banner.bg2})`;
     }
-    return `background:${banner.bg1 || '#1f3b73'}`;
+    return `background:${banner.bg1 || '#8a1538'}`;
   }
 
   function renderBannerZone(zone, route) {
     const pc = state.portalConfig;
     if (!pc || !pc.banner) return '';
     const b = pc.banner;
-    if (zone === 'langbar') {
-      if (!shouldShowBannerOnRoute(b, route) || b.mode === 'bar') return '';
-      return `<div class="c-langbar">
-        <span>Language:</span>
-        <button type="button" id="dsrLangEn" class="${state.bannerLang === 'en' ? 'on' : ''}">EN</button>
-        <button type="button" id="dsrLangHi" class="${state.bannerLang === 'hi' ? 'on' : ''}">हिन्दी</button>
-      </div>`;
-    }
     if (!shouldShowBannerOnRoute(b, route) || b.mode !== zone) return '';
 
-    const lang = state.bannerLang === 'hi' ? 'hi' : 'en';
-    const title = (b.title && (b.title[lang] || b.title.en)) || '';
-    const msg = (b.msg && (b.msg[lang] || b.msg.en)) || '';
-    const cta = (b.cta && (b.cta[lang] || b.cta.en)) || 'Manage my privacy rights';
+    const title = (b.title && b.title.en) || '';
+    const msg = (b.msg && b.msg.en) || '';
+    const cta = (b.cta && b.cta.en) || 'Manage my privacy rights';
     const slaDays = pc.types && pc.types.access ? pc.types.access.days : 90;
-    const shield = b.icon ? '<span style="font-size:18px;margin-right:8px" aria-hidden="true">🛡</span>' : '';
-    const daysPill = b.days ? `<span class="c-badge">${esc(slaDays)}-day response</span>` : '';
-    const closeBtn = b.dismiss ? `<button type="button" class="c-close" id="dsrBannerClose" aria-label="Dismiss banner">×</button>` : '';
-    const ctaBtn = `<button type="button" class="c-cta" id="dsrBannerCta" style="background:${esc(b.ctaBg || '#fff')};color:${esc(b.ctaText || '#1f3b73')}">${esc(cta)}</button>`;
+    const textCol = b.text || '#ffffff';
+    const icoBg = b.text || '#ffffff';
+    const icoCol = b.bg1 || '#8a1538';
+    const icon = b.icon
+      ? `<span class="rb-ico" style="background:${esc(icoBg)};color:${esc(icoCol)}" aria-hidden="true">&#128274;</span>`
+      : '';
+    const daysPill = b.days
+      ? `<span class="rb-days" style="border-color:${esc(textCol)};color:${esc(textCol)}">Reply within ${esc(slaDays)} days</span>`
+      : '';
+    const closeBtn = b.dismiss
+      ? `<button type="button" class="rb-x" id="dsrBannerClose" style="color:${esc(textCol)}" aria-label="Dismiss banner">&times;</button>`
+      : '';
+    const ctaBtn = `<button type="button" class="rb-cta" id="dsrBannerCta" style="background:${esc(b.ctaBg || '#ffffff')};color:${esc(b.ctaText || '#8a1538')}">${esc(cta)}</button>`;
 
     if (zone === 'bar') {
-      return `<div class="c-top" style="${bannerBgStyle(b)};color:${esc(b.text || '#fff')};border-radius:${Number(b.radius || 0)}px">
-        ${shield}<strong>${esc(title)}</strong> <span style="opacity:.92">${esc(msg)}</span> ${daysPill}
-        <span style="margin-left:auto;display:flex;align-items:center;gap:10px">${ctaBtn}${closeBtn}</span>
+      const justify = b.align === 'center' ? 'center' : 'flex-start';
+      return `<div class="rb-bar" style="${bannerBgStyle(b)};color:${esc(textCol)};justify-content:${justify}">
+        ${icon}<b>${esc(title)}</b><span class="rb-m">${esc(msg)}</span>${daysPill}${ctaBtn}${closeBtn}
       </div>`;
     }
 
     if (zone === 'floating') {
-      return `<div class="c-float" style="${bannerBgStyle(b)};color:${esc(b.text || '#fff')};border-radius:${Math.max(8, Number(b.radius || 10))}px">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-          ${shield}<strong style="font-size:14px">${esc(title)}</strong>${closeBtn}
-        </div>
-        <p style="font-size:12px;line-height:1.45;opacity:.92;margin:0 0 10px">${esc(msg)}</p>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${ctaBtn}${daysPill}</div>
-      </div>`;
+      const radius = Number(b.radius || 10);
+      return `<button type="button" class="rb-float" id="dsrBannerCta" style="background:${esc(b.bg1 || '#8a1538')};color:${esc(textCol)};border-radius:${radius}px 0 0 ${radius}px">
+        <span style="font-size:15px" aria-hidden="true">&#128274;</span><b>${esc(cta)}</b>
+      </button>`;
     }
 
     // hero zone
-    const alignCss = b.align === 'center' ? 'text-align:center;align-items:center;' : 'text-align:left;align-items:flex-start;';
+    const align = b.align === 'center' ? 'center' : 'left';
+    const justify = b.align === 'center' ? 'center' : 'space-between';
+    const alignItems = b.align === 'center' ? 'align-items:center' : '';
     const radiusPx = Number(b.radius || 0);
-    return `<div class="c-hero" style="${bannerBgStyle(b)};color:${esc(b.text || '#fff')};min-height:${Number(b.height || 150)}px;border-radius:${radiusPx}px;margin:${radiusPx > 0 ? '12px 40px 0' : '0'};${alignCss}">
-      ${closeBtn ? `<div style="position:absolute;right:20px;top:14px">${closeBtn}</div>` : ''}
-      <div class="c-hero-row">${shield}<h2>${esc(title)}</h2>${daysPill}</div>
-      <p>${esc(msg)}</p>
-      <div style="margin-top:6px">${ctaBtn}</div>
+    return `<div class="rb-hero" style="${bannerBgStyle(b)};color:${esc(textCol)};min-height:${Number(b.height || 150)}px;border-radius:${radiusPx}px;margin:${radiusPx ? '16px 40px' : '0'};text-align:${align};justify-content:${justify}">
+      <div class="rb-hc" style="${alignItems}">${icon}<h2>${esc(title)}</h2><p>${esc(msg)}</p><div class="rb-row">${ctaBtn}${daysPill}</div></div>
+      ${closeBtn}
     </div>`;
   }
 
   /* ================= Portal Views ================= */
+  function portalTitle() {
+    return (state.portalConfig && state.portalConfig.portal && state.portalConfig.portal.title) || 'Your privacy rights';
+  }
+
   function accountShell(activeRoute, breadcrumbLabel, innerHtml) {
     const acct = state.account;
-    const brandName = (state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name) || 'Privacy Rights Portal';
+    const brandName = (state.portalConfig && state.portalConfig.brand && state.portalConfig.brand.name) || 'Delhi Duty Free';
     const whoName = acct ? acct.fullName : brandName;
     const whoSub = acct ? acct.email : 'Sign in to manage DSR requests';
-    return `<div class="ddf-crumb"><a data-go="home">Home</a> › <a data-go="privacy">My Account</a> › ${esc(breadcrumbLabel)}</div>
+    return `<div class="ddf-crumb"><a data-go="home">Home</a> › <a data-go="dsr-rights">My Account</a> › ${esc(breadcrumbLabel)}</div>
     <div class="ddf-acct dsr-wrap">
       <div class="ddf-side">
         <div class="who"><b>${esc(whoName)}</b>${esc(whoSub)}</div>
-        <a data-go="home">Store Home</a>
-        <a data-go="privacy">Privacy &amp; Consent</a>
-        <a class="${activeRoute === 'dsr-rights' ? 'on' : ''}" data-go="dsr-rights">Your privacy rights</a>
+        <a>My Account</a>
+        <a>My Orders</a>
+        <a>My Wish List</a>
+        <a>Address Book</a>
+        <a class="${activeRoute === 'dsr-rights' ? 'on' : ''}" data-go="dsr-rights">${esc(portalTitle())}</a>
         <a class="${activeRoute === 'dsr-requests' ? 'on' : ''}" data-go="dsr-requests">My privacy requests</a>
       </div>
       <div>${innerHtml}</div>
@@ -475,20 +490,11 @@
   function renderContextBar() {
     if (!state.account) return '';
     const unread = unreadNotifCount();
-    const companyOpts = state.companies.length
-      ? state.companies
-        .map((c) => `<option value="${esc(c.id)}" ${c.id === state.companyId ? 'selected' : ''}>${esc(c.name)}</option>`)
-        .join('')
-      : '<option value="">No active organizations found</option>';
     return `<div class="dsr-ctxbar">
       <div class="dsr-ctx-who">
         <strong>${esc(state.account.fullName)}</strong>
         <span>${esc(state.account.email)}</span>
         <span class="dsr-verified-pill">✓ Verified</span>
-      </div>
-      <div class="dsr-co-picker">
-        <label for="dsrCoSelect">Organization</label>
-        <select id="dsrCoSelect" class="dsr-co-select" ${state.companies.length ? '' : 'disabled'}>${companyOpts}</select>
       </div>
       <div class="dsr-ctx-actions">
         <button type="button" class="dsr-icon-btn" id="dsrNotifToggle">
@@ -504,7 +510,7 @@
     const items = state.communications;
     return `<div class="dsr-notif-panel">
       <div class="dsr-notif-hd">
-        <span>Updates &amp; Communications (${items.length})</span>
+        <span>Updates &amp; Messages (${items.length})</span>
         <button type="button" class="dsr-link-btn" id="dsrNotifClose">Close</button>
       </div>
       ${items.length === 0
@@ -537,17 +543,17 @@
   function renderAuthGate() {
     const f = state.authForm;
     const isReg = state.authTab === 'register';
-    const localHint = isLocalHost()
+    const demoHint = isDemoHost()
       ? `<div class="dsr-dev-hint">
-          <span><b>Local dev tip:</b> Seeded customer <code>ritek@dutientlabs.ai</code> / <code>12345678</code> (OTP bypassed) · API <code>${esc(resolveApiBase())}</code></span>
-          <button type="button" class="dsr-link-btn" id="dsrFillSeed">Fill seeded credentials</button>
+          <span><b>Demo account:</b> <code>ritek@dutientlabs.ai</code> / <code>12345678</code></span>
+          <button type="button" class="dsr-link-btn" id="dsrFillSeed">Fill demo credentials</button>
         </div>`
       : '';
 
     if (state.authStep === 'otp') {
       return `<div class="dsr-auth-card">
         <h3 style="font-size:17px;font-weight:800;margin-bottom:4px">Verify your identity</h3>
-        <p class="ddf-sub">${f.otpBypassed ? 'Seeded customer account detected (OTP bypassed for local testing).' : `We sent a 6-digit verification code to ${esc(f.email)}.`}</p>
+        <p class="ddf-sub">${f.otpBypassed ? 'Demo customer account detected (OTP bypassed).' : `We sent a 6-digit verification code to ${esc(f.email)}.`}</p>
         ${f.otpBypassed
           ? '<p style="font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:10px 12px;margin-top:14px">Click <b>Verify &amp; Continue</b> to open your Data Principal workspace.</p>'
           : `<div class="dsr-field">
@@ -569,7 +575,7 @@
       </div>
       <p class="ddf-sub" style="margin-bottom:14px">${isReg
         ? 'Create a verified data principal account to submit and track requests under DPDPA.'
-        : 'Sign in to submit requests, upload nominee documents, and message the privacy office.'}</p>
+        : 'Sign in to exercise your privacy rights and track your requests.'}</p>
       <form id="dsrAuthForm">
         ${isReg ? `<div class="dsr-field">
           <label for="dsrAuthName">Full Name</label>
@@ -591,7 +597,7 @@
           <button type="submit" class="dsr-btn" ${state.busy ? 'disabled' : ''}>${state.busy ? 'Sending code…' : (isReg ? 'Create Account &amp; Verify' : 'Continue to Verification')}</button>
         </div>
       </form>
-      ${localHint}
+      ${demoHint}
     </div>`;
   }
 
@@ -602,14 +608,13 @@
       <h3>Request received</h3>
       <div class="dsr-kv">
         <span>Reference</span><b>${esc(a.id)}</b>
-        <span>Type</span><b>${esc(a.typeLabel)}</b>
-        <span>Organization</span><b>${esc(a.companyName)}</b>
-        <span>Submitted</span><b>${esc(a.submitted)}</b>
-        <span>Due date</span><b>${esc(a.deadline)}</b>
+        <span>Request</span><b>${esc(a.typeLabel)}</b>
+        <span>Received</span><b>${esc(a.submitted)}</b>
+        <span>We will reply by</span><b>${esc(a.deadline)}</b>
       </div>
       <div class="dsr-actions">
-        <button type="button" class="dsr-btn" id="dsrAckTrackBtn">Track in My Privacy Requests</button>
-        <button type="button" class="dsr-btn-o" id="dsrAckNewBtn">Submit another request</button>
+        <button type="button" class="dsr-btn" id="dsrAckTrackBtn">TRACK THIS REQUEST</button>
+        <button type="button" class="dsr-btn-o" id="dsrAckNewBtn">Make another request</button>
       </div>
     </div>`;
   }
@@ -619,7 +624,7 @@
     const driveUrl = state.nominationDriveUrl;
     return `<div class="dsr-nominee-box">
       <div class="dsr-lbl">Section 14 Nominee Verification</div>
-      <p class="dsr-help">Verify the nominee’s email address via one-time code and upload the nomination certificate to the organization’s secure folder.</p>
+      <p class="dsr-help">Verify the nominee’s email address via one-time code and confirm the nomination certificate upload.</p>
       <div class="dsr-two">
         <div class="dsr-field" style="margin-top:0">
           <label for="dsrNomRel">Relationship to Data Principal (optional)</label>
@@ -685,19 +690,19 @@
         <div class="dsr-lbl">${esc(field.label || 'Who is this request for?')}${star}</div>
         <label class="dsr-opt ${f.capacity === 'data-subject' ? 'on' : ''}">
           <input type="radio" name="dsrCap" value="data-subject" ${f.capacity === 'data-subject' ? 'checked' : ''} />
-          <span><b>Myself (Data Principal)</b><small>I am exercising my own statutory rights under DPDPA.</small></span>
+          <span>Myself</span>
         </label>
         <label class="dsr-opt ${f.capacity === 'nominee' ? 'on' : ''}">
           <input type="radio" name="dsrCap" value="nominee" ${f.capacity === 'nominee' ? 'checked' : ''} />
-          <span><b>Someone who nominated me (Section 14 Nominee)</b><small>Requires nominee email OTP verification and nomination certificate upload.</small></span>
+          <span>Someone who nominated me<small>Under Section 14, a nominee can act if the data principal has died or cannot act. Requires nominee email OTP verification and nomination certificate upload.</small></span>
         </label>
         ${f.capacity === 'nominee' ? renderNomineeSection() : ''}
       </div>`;
     }
     if (field.k === 'types') {
       return `<div class="dsr-field">
-        <div class="dsr-lbl">${esc(field.label || `How are you connected to ${coLabel}?`)}${star}</div>
-        <div class="dsr-help">Select all that apply.</div>
+        <div class="dsr-lbl">${esc(field.label || `How are you connected to us?`)}${star}</div>
+        <div class="dsr-help">Choose all that apply. This tells us which teams to ask.</div>
         <div class="dsr-two dsr-cat-grid">
           ${DATA_SUBJECT_CATEGORIES.map((cat) => {
             const checked = f.categories.includes(cat.value);
@@ -720,16 +725,14 @@
     if (field.k === 'channel') {
       return `<div class="dsr-field">
         <div class="dsr-lbl">${esc(field.label || 'Where should we send the reply?')}${star}</div>
-        <div class="dsr-two" style="margin-top:6px">
-          <label class="dsr-opt ${f.channel === 'account' ? 'on' : ''}" style="margin-bottom:0">
-            <input type="radio" name="dsrChannel" value="account" ${f.channel === 'account' ? 'checked' : ''} />
-            <span><b>My privacy requests account</b><small>Read securely when signed in.</small></span>
-          </label>
-          <label class="dsr-opt ${f.channel === 'sms' ? 'on' : ''}" style="margin-bottom:0">
-            <input type="radio" name="dsrChannel" value="sms" ${f.channel === 'sms' ? 'checked' : ''} />
-            <span><b>SMS alert to registered mobile</b><small>We will also update your portal requests.</small></span>
-          </label>
-        </div>
+        <label class="dsr-opt ${f.channel === 'account' ? 'on' : ''}">
+          <input type="radio" name="dsrChannel" value="account" ${f.channel === 'account' ? 'checked' : ''} />
+          <span>My privacy requests account and registered email</span>
+        </label>
+        <label class="dsr-opt ${f.channel === 'sms' ? 'on' : ''}">
+          <input type="radio" name="dsrChannel" value="sms" ${f.channel === 'sms' ? 'checked' : ''} />
+          <span>A secure link to my registered mobile</span>
+        </label>
       </div>`;
     }
 
@@ -746,7 +749,7 @@
       return `<div class="dsr-field">
         <label for="${idAttr}">${esc(field.label)}${star}</label>
         <select id="${idAttr}" data-dsr-custom="${esc(field.k)}" class="dsr-select">
-          <option value="">Choose an option…</option>
+          <option value="">Select</option>
           ${opts.map((o) => `<option value="${esc(o)}" ${val === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}
         </select>
       </div>`;
@@ -775,8 +778,7 @@
     const cfgForm = (pc && pc.form) || {};
     const tiles = effectivePortalTiles();
     const tile = tiles.find((t) => t.k === f.kind) || DEFAULT_RIGHT_CARDS.find((t) => t.k === f.kind);
-    const co = selectedCompany();
-    const coLabel = co ? co.name : ((pc && pc.brand && pc.brand.name) || 'Organization');
+    const coLabel = activeCompanyName();
     const typeSla = (pc && pc.types && pc.types[f.kind]) || { days: 90 };
     const fields = effectiveFormFields(f.kind);
 
@@ -792,32 +794,33 @@
       : `<div class="dsr-captcha-box">
           <label>
             <input type="checkbox" id="dsrCaptchaCheck" ${f.captchaOk ? 'checked' : ''} />
-            <span>I’m not a robot</span>
+            <span>I am not a robot</span>
           </label>
-          <span style="font-size:10.5px;font-weight:700;color:#64748b">${captchaMode === 'recaptcha' ? 'reCAPTCHA verified' : 'Portal security check'}</span>
+          <span style="font-size:10.5px;font-weight:700;color:#64748b">${captchaMode === 'recaptcha' ? 'reCAPTCHA' : 'Built-in check'}</span>
         </div>`;
 
     return `<form id="dsrSubmitForm" class="dsr-fbox" style="background:${esc(cfgForm.bg || '#ffffff')}">
-      ${cfgForm.header ? `<div style="font-size:11px;font-weight:800;letter-spacing:.06em;color:#64748b;text-transform:uppercase;margin-bottom:4px">${esc(cfgForm.header)}</div>` : ''}
+      ${cfgForm.header ? `<div style="font-size:10.5px;font-weight:700;letter-spacing:.1em;color:#888;text-transform:uppercase;margin-bottom:6px">${esc(cfgForm.header)}</div>` : ''}
       <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
-        <h3>${esc((tile && tile.label) || cfgForm.title || 'Data principal request')}</h3>
+        <h3>${esc(cfgForm.title || 'Data principal request')}</h3>
         <span class="dsr-status-tag">${esc(typeSla.days)}-day response limit</span>
       </div>
-      ${tile && tile.desc ? `<p class="ddf-sub">${esc(tile.desc)}</p>` : ''}
-      <div class="dsr-field">
-        <div class="dsr-lbl">Submitting to</div>
-        <div class="dsr-idbox"><b>${esc(coLabel)}</b> · Requester: <b>${esc(state.account.fullName)}</b> (${esc(state.account.email)})</div>
-      </div>
+      <p class="ddf-sub"><b>${esc((tile && tile.label) || '')}</b>${tile && tile.desc ? ` · ${esc(tile.desc)}` : ''}</p>
       ${fields.map((field) => renderDynamicField(field, coLabel)).join('')}
+      <div class="dsr-field">
+        <div class="dsr-lbl">Your details</div>
+        <div class="dsr-idbox"><b>${esc(state.account.fullName)}</b> · ${esc(state.account.email)} · ${esc(coLabel)}<br><span style="color:#15803d;font-weight:800;font-size:11.5px">✓ VERIFIED</span> by your signed-in account.</div>
+      </div>
       ${captchaHtml}
-      <label class="dsr-opt ${f.declaration ? 'on' : ''}" style="margin-top:14px">
+      <label class="dsr-opt ${f.declaration ? 'on' : ''}" style="margin-top:18px">
         <input type="checkbox" id="dsrDecl" ${f.declaration ? 'checked' : ''} />
-        <span>I confirm that I am the data principal (or an authorised nominee) and that the details submitted are accurate.</span>
+        <span>I confirm I am the data principal, or a nominee entitled to act for them, and that these details are correct.</span>
       </label>
       <div class="dsr-actions">
         <button type="submit" class="dsr-btn" style="background:${esc(submitBg)};border-color:${esc(submitBg)};color:${esc(submitText)}" ${state.busy || !state.companyId ? 'disabled' : ''}>${state.busy ? 'Submitting…' : esc(submitLabel)}</button>
         ${showReset ? `<button type="button" class="dsr-btn-o" id="dsrCancelFormBtn">${esc(resetLabel)}</button>` : ''}
       </div>
+      <p class="dsr-help" style="margin-top:12px;margin-bottom:0">We use these details only to handle your request and keep a record of it. ${esc(coLabel)} is responsible for your request. Dutro, our privacy platform provider, processes it on our behalf.</p>
     </form>`;
   }
 
@@ -828,15 +831,15 @@
     const cols = pCfg.layout === 'list' ? 1 : (Number(pCfg.cols) === 3 ? 3 : 2);
     const radius = Number.isFinite(Number(pCfg.radius)) ? Number(pCfg.radius) : 10;
 
-    const intro = `<div class="ddf-eyebrow">DIGITAL PERSONAL DATA PROTECTION ACT, 2023</div>
+    const intro = `<div class="ddf-eyebrow">Digital Personal Data Protection Act, 2023</div>
       <div class="ddf-title">${esc(pCfg.title || 'Your privacy rights')}</div>
-      ${pCfg.intro ? `<p class="ddf-sub" style="max-width:760px">${esc(pCfg.intro)}</p>` : ''}`;
+      ${pCfg.intro ? `<div class="ddf-sub">${esc(pCfg.intro)}</div>` : ''}`;
 
     if (state.loading && !state.booted) {
-      return accountShell('dsr-rights', 'Your privacy rights', `${intro}<p class="ddf-sub" style="margin-top:18px">Checking session…</p>`);
+      return accountShell('dsr-rights', portalTitle(), `${intro}<p class="ddf-sub" style="margin-top:18px">Checking session…</p>`);
     }
     if (!state.account) {
-      return accountShell('dsr-rights', 'Your privacy rights', `${intro}${renderBanners()}${renderAuthGate()}`);
+      return accountShell('dsr-rights', portalTitle(), `${intro}${renderBanners()}${renderAuthGate()}`);
     }
 
     const body = state.ack
@@ -845,11 +848,12 @@
           ${tiles.map((t) => {
             const typeRule = pc && pc.types && pc.types[t.k];
             const isDisabled = typeRule ? typeRule.on === false : false;
-            const days = (typeRule && typeRule.days) || 90;
             const sec = t.k === 'access' ? 'SECTION 11' : 'SECTION 12';
             const cls = `dsr-rcard${state.form.kind === t.k ? ' on' : ''}${isDisabled ? ' disabled' : ''}`;
+            const phase2 = t.k !== 'access' ? '<span class="dsr-sbx">PHASE 2: INTAKE ONLY</span>' : '';
             return `<button type="button" class="${cls}" style="border-radius:${radius}px" data-dsr-right="${esc(t.k)}" ${isDisabled ? 'disabled aria-disabled="true"' : ''}>
-              <div class="dsr-sec">${sec} · ${esc(days)} DAYS</div>
+              ${phase2}
+              <div class="dsr-sec">${sec}</div>
               <h4>${esc(t.label)}</h4>
               <p>${esc(t.desc)}</p>
             </button>`;
@@ -859,32 +863,31 @@
 
     return accountShell(
       'dsr-rights',
-      'Your privacy rights',
+      portalTitle(),
       `${renderContextBar()}${renderNotificationsPanel()}${renderBanners()}${intro}${body}`,
     );
   }
 
   function requestTypeLabel(req) {
-    if (req.requestType === 'correction') return 'Data Correction (Section 12)';
-    if (req.requestType === 'erasure') return 'Data Erasure (Section 12)';
-    return 'Right of Access (Section 11)';
+    if (req.requestType === 'correction') return 'Correct or update my data (Section 12)';
+    if (req.requestType === 'erasure') return 'Erase my data (Section 12)';
+    return 'Access a summary of my data (Section 11)';
   }
 
   function requestStepProgress(req) {
-    if (req.stageKey === 'recorded') return { step: 1, msg: 'Recorded for Phase 2 processing under your active clock.' };
-    if (req.status === 'rejected') return { step: 1, msg: `Closed during intake: ${req.rejectionReason || 'Verification not confirmed.'}` };
-    if (req.status === 'delivered') return { step: 4, msg: `Response delivered. ${req.releasedCount ?? 0} item(s) disclosed, ${req.withheldCount ?? 0} withheld.` };
-    if ((req.stageIndex || 1) >= 5) return { step: 3, msg: 'Response review confirmed and ready.' };
-    if ((req.stageIndex || 1) <= 1) return { step: 1, msg: `Stage: ${req.stage}. Verification in progress.` };
-    return { step: 2, msg: `Stage: ${req.stage}. Teams are preparing your response.` };
+    if (req.stageKey === 'recorded') return { step: 0, msg: `We have recorded your request and will reply by ${req.deadline}.` };
+    if (req.status === 'rejected') return { step: 1, msg: `We could not confirm your identity, so we closed this request.${req.rejectionReason ? ` Reason: ${req.rejectionReason}` : ''}` };
+    if (req.status === 'delivered') return { step: 4, msg: `Your response is ready. ${req.releasedCount ?? 0} item(s) disclosed, ${req.withheldCount ?? 0} withheld.` };
+    if ((req.stageIndex || 1) >= 5) return { step: 3, msg: 'Our Privacy Office has reviewed your response.' };
+    if ((req.stageIndex || 1) <= 1) return { step: 1, msg: 'Our Privacy Office is confirming your identity.' };
+    return { step: 2, msg: `Our teams are gathering your information. We will reply by ${req.deadline}.` };
   }
 
   function renderRequestCard(req) {
     const prog = requestStepProgress(req);
-    const steps = ['Intake', 'Verified', 'Being prepared', 'Response ready'];
-    const unread = unreadChatFor(req.id);
-    const statusCls = req.status === 'delivered' ? 'ok' : req.status === 'rejected' ? 'bad' : req.awaitingClarification ? 'warn' : '';
-    const statusText = req.status === 'delivered' ? 'Completed' : req.status === 'rejected' ? 'Rejected' : req.awaitingClarification ? 'Paused · Clarification' : 'In Progress';
+    const steps = ['Received', 'Identity verified', 'Being prepared', 'Response ready'];
+    const statusCls = req.status === 'delivered' ? 'ok' : req.status === 'rejected' ? 'bad' : '';
+    const statusText = req.status === 'delivered' ? 'Completed' : req.status === 'rejected' ? 'Closed' : 'In Progress';
 
     return `<div class="dsr-trk">
       <div class="dsr-trk-th">
@@ -895,7 +898,7 @@
             ${req.requesterCapacity === 'nominee' ? '<span class="dsr-status-tag warn">Nominee</span>' : ''}
             ${req.extensionDays ? `<span class="dsr-status-tag warn">+${esc(req.extensionDays)}d extended</span>` : ''}
           </h4>
-          <small><b>${esc(req.id)}</b> · ${esc(req.companyName || 'Organization')} · Submitted ${esc(req.submitted)}</small>
+          <small>${esc(req.id)} · received ${esc(req.submitted)}</small>
         </div>
         <div class="dsr-trk-right">
           Reply due by<b>${esc(req.deadline)}</b>
@@ -908,26 +911,19 @@
           <i>${idx === 0 ? esc(req.submitted) : idx === prog.step && req.status === 'active' ? esc(req.stage) : ''}</i>
         </div>`).join('')}
       </div>
-      ${req.awaitingClarification ? `<div class="dsr-clarify-bar">
-        <span><b>Clarification requested (clock paused):</b> ${esc(req.clarificationNote || 'The privacy office needs more information to continue.')}</span>
-        <button type="button" class="dsr-btn-navy dsr-btn-sm" style="margin-left:auto" data-dsr-chat-req="${esc(req.id)}">Reply in Messages</button>
-      </div>` : ''}
       ${req.status === 'rejected' && req.rejectionReason ? `<div class="dsr-rej-bar"><b>Reason:</b> ${esc(req.rejectionReason)}</div>` : ''}
       <div class="dsr-trk-tf">
         <span>${esc(prog.msg)}</span>
         <span class="dsr-sp"></span>
         <button type="button" class="dsr-btn-o dsr-btn-sm" data-dsr-req-detail="${esc(req.id)}">View Details</button>
-        <button type="button" class="dsr-btn-o dsr-btn-sm" data-dsr-chat-req="${esc(req.id)}">
-          Messages${unread > 0 ? ` <span class="dsr-badge">${unread}</span>` : ''}
-        </button>
       </div>
     </div>`;
   }
 
   function renderRequestsView() {
-    const intro = `<div class="ddf-eyebrow">PRIVACY REQUESTS</div>
+    const intro = `<div class="ddf-eyebrow">Privacy</div>
       <div class="ddf-title">My privacy requests</div>
-      <p class="ddf-sub">Track every request in real time, reply to clarification prompts, and message the privacy office.</p>`;
+      <div class="ddf-sub">Track the requests you have made and see updates.</div>`;
 
     if (state.loading && !state.booted) {
       return accountShell('dsr-requests', 'My privacy requests', `${intro}<p class="ddf-sub" style="margin-top:18px">Checking session…</p>`);
@@ -938,16 +934,15 @@
 
     const filterByCo = Boolean(state.companyId);
     const visReqs = filterByCo ? state.requests.filter((r) => r.companyId === state.companyId) : state.requests;
-    const coName = selectedCompany() ? selectedCompany().name : 'Selected organization';
 
     const toolbar = `<div class="dsr-toolbar">
-      <div class="dsr-section-title" style="margin:0">Requests (${visReqs.length})</div>
+      <div class="dsr-section-title">Requests (${visReqs.length})</div>
       <button type="button" class="dsr-btn dsr-btn-sm" data-go="dsr-rights">+ New Request</button>
     </div>`;
 
     const reqHtml = visReqs.length
       ? visReqs.map(renderRequestCard).join('')
-      : `<div class="dsr-fbox"><p class="ddf-sub">No data subject requests found${filterByCo ? ` for ${esc(coName)}` : ''}. <button type="button" class="dsr-link-btn" data-go="dsr-rights">Submit a request</button></p></div>`;
+      : `<div class="dsr-fbox"><p class="ddf-sub">You have not made a request yet. <button type="button" class="dsr-link-btn" data-go="dsr-rights">Make a request</button></p></div>`;
 
     return accountShell(
       'dsr-requests',
@@ -956,7 +951,7 @@
     );
   }
 
-  /* ================= Modals & Drawers ================= */
+  /* ================= Details Modal ================= */
   function openDetailsModal(requestId) {
     const openModal = state.helpers.openModal;
     openModal(`<div class="mh"><h3>Request Details · ${esc(requestId)}</h3><button class="x" data-close>×</button></div><div class="mb"><p>Loading details…</p></div>`, 'ddfm');
@@ -971,12 +966,12 @@
           <div class="mb">
             <div class="dsr-kv">
               <span>Request Type</span><b>${esc(requestTypeLabel(r))}</b>
-              <span>Organization</span><b>${esc(r.companyName || '—')}</b>
+              <span>Organization</span><b>${esc(r.companyName || activeCompanyName())}</b>
               <span>Current Stage</span><b>${esc(r.stage)}</b>
               <span>Status</span><b>${esc(r.status)}</b>
               <span>Submitted</span><b>${esc(r.submitted)}</b>
               <span>Due Date</span><b>${esc(r.deadline)} (${esc(r.sla)})</b>
-              <span>Reply Channel</span><b>${r.responseChannel === 'sms' ? 'SMS alert to mobile' : 'Privacy portal account'}</b>
+              <span>Reply Channel</span><b>${r.responseChannel === 'sms' ? 'Secure link to mobile' : 'Privacy portal account & email'}</b>
               <span>Capacity</span><b>${r.requesterCapacity === 'nominee' ? 'Nominee (Section 14)' : 'Data Principal (Self)'}</b>
               ${r.dataSubjectCategories && r.dataSubjectCategories.length ? `<span>Relationship</span><b>${esc(r.dataSubjectCategories.join(', '))}</b>` : ''}
               ${r.status === 'delivered' ? `<span>Disclosure Summary</span><b>${r.releasedCount ?? 0} disclosed · ${r.withheldCount ?? 0} withheld</b>` : ''}
@@ -994,124 +989,10 @@
       });
   }
 
-  function renderChatDrawer() {
-    const c = state.activeChat;
-    if (!c) return;
-    const d = document.getElementById('drawer');
-    const bg = document.getElementById('drawerBg');
-    if (!d || !bg) return;
-
-    d.innerHTML = `<div class="hd">
-        <h3>${esc(c.title)}</h3>
-        <button id="dsrChatClose">×</button>
-      </div>
-      <div class="dsr-chat-wrap">
-        ${c.error ? `<div class="dsr-alert dsr-alert-err" style="margin:10px 14px 0">${esc(c.error)}</div>` : ''}
-        <div class="dsr-chat-list" id="dsrChatList">
-          ${c.messages.length === 0
-            ? '<div style="font-size:12.5px;color:#666">No messages yet. Write below to message the privacy office or respond to a clarification request.</div>'
-            : c.messages.map((m) => {
-              const mine = m.senderRole === 'customer';
-              return `<div class="dsr-bubble ${mine ? 'dsr-bubble-me' : 'dsr-bubble-them'}">
-                <div class="dsr-bubble-body">${esc(m.body)}</div>
-                <small>${mine ? 'You' : (m.senderName || 'Privacy Office')} · ${esc(m.createdAt ? new Date(m.createdAt).toLocaleString() : '')}</small>
-              </div>`;
-            }).join('')}
-        </div>
-        <form id="dsrChatForm" class="dsr-chat-form">
-          <input id="dsrChatInput" class="dsr-input" placeholder="Write a message or clarification reply…" maxlength="4000" value="${esc(c.draft)}" />
-          <button type="submit" class="dsr-btn dsr-btn-sm">Send</button>
-        </form>
-      </div>`;
-
-    d.classList.add('open');
-    bg.classList.add('open');
-    const list = document.getElementById('dsrChatList');
-    if (list) list.scrollTop = list.scrollHeight;
-
-    const closeAll = () => {
-      stopChatPolling();
-      state.activeChat = null;
-      d.classList.remove('open');
-      bg.classList.remove('open');
-    };
-    const closeBtn = document.getElementById('dsrChatClose');
-    if (closeBtn) closeBtn.onclick = closeAll;
-    bg.onclick = closeAll;
-
-    const inp = document.getElementById('dsrChatInput');
-    if (inp) inp.oninput = () => { if (state.activeChat) state.activeChat.draft = inp.value; };
-    const form = document.getElementById('dsrChatForm');
-    if (form) {
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        if (!state.activeChat) return;
-        const body = state.activeChat.draft.trim();
-        if (!body) return;
-        const path = `/api/public/dsar/requests/${encodeURIComponent(state.activeChat.id)}/messages`;
-        try {
-          const payload = await api(path, { method: 'POST', body: JSON.stringify({ body }) });
-          state.activeChat.draft = '';
-          state.activeChat.error = '';
-          if (payload && payload.message && !state.activeChat.messages.some((m) => m.id === payload.message.id)) {
-            state.activeChat.messages.push(payload.message);
-          }
-          renderChatDrawer();
-          await loadPortalData(false);
-          rerender();
-        } catch (err) {
-          state.activeChat.error = err.message;
-          renderChatDrawer();
-        }
-      };
-    }
-  }
-
-  async function openChat(id) {
-    stopChatPolling();
-    state.activeChat = {
-      id,
-      title: `Messages · ${id}`,
-      messages: [],
-      draft: '',
-      error: '',
-    };
-    renderChatDrawer();
-
-    const path = `/api/public/dsar/requests/${encodeURIComponent(id)}/messages`;
-    const fetchMsgs = async () => {
-      if (!state.activeChat || state.activeChat.id !== id) return;
-      try {
-        const payload = await api(path);
-        if (!state.activeChat || state.activeChat.id !== id) return;
-        const next = (payload && payload.messages) || [];
-        if (next.length !== state.activeChat.messages.length) {
-          state.activeChat.messages = next;
-          state.activeChat.error = '';
-          renderChatDrawer();
-        }
-      } catch (err) {
-        if (state.activeChat && state.activeChat.id === id) {
-          state.activeChat.error = err.message;
-          renderChatDrawer();
-        }
-      }
-    };
-    await fetchMsgs();
-    state.chatTimer = window.setInterval(() => {
-      if (!document.hidden && state.activeChat) void fetchMsgs();
-    }, CHAT_POLL_MS);
-  }
-
   /* ================= Event Wiring ================= */
   function wireGlobal(root, helpers) {
     state.helpers = helpers;
     ensureConfigPolling();
-
-    const enBtn = root.querySelector('#dsrLangEn');
-    const hiBtn = root.querySelector('#dsrLangHi');
-    if (enBtn) enBtn.onclick = () => { state.bannerLang = 'en'; rerender(); };
-    if (hiBtn) hiBtn.onclick = () => { state.bannerLang = 'hi'; rerender(); };
 
     const cta = root.querySelector('#dsrBannerCta') || document.querySelector('#dsrBannerCta');
     if (cta) cta.onclick = () => { if (helpers && helpers.goRoute) helpers.goRoute('dsr-rights'); };
@@ -1123,19 +1004,6 @@
     state.helpers = helpers;
     void ensureSession();
     if (state.account) startPolling();
-
-    const coSel = root.querySelector('#dsrCoSelect');
-    if (coSel) {
-      coSel.onchange = async () => {
-        state.companyId = coSel.value;
-        try { localStorage.setItem(STORAGE_COMPANY_KEY, state.companyId); } catch {}
-        await Promise.all([
-          loadNominationDrive(state.companyId),
-          loadPortalConfig(true),
-        ]);
-        rerender();
-      };
-    }
 
     const notifBtn = root.querySelector('#dsrNotifToggle');
     if (notifBtn) notifBtn.onclick = () => { state.notificationsOpen = !state.notificationsOpen; rerender(); };
@@ -1168,7 +1036,6 @@
         state.account = null;
         state.requests = [];
         state.communications = [];
-        state.chatInbox = [];
         state.authStep = 'form';
         state.ack = null;
         state.notice = 'Signed out of Data Principal portal.';
@@ -1476,13 +1343,13 @@
         state.error = '';
         state.notice = '';
         const f = state.form;
-        if (!state.companyId) { state.error = 'Select an organization from the picker above.'; rerender(); return; }
+        if (!state.companyId) { state.error = 'Organization is still loading. Try again in a moment.'; rerender(); return; }
         if (!f.declaration) { state.error = 'Confirm the declaration before submitting.'; rerender(); return; }
 
         const pc = state.portalConfig;
         const captchaMode = (pc && pc.form && pc.form.captcha) || 'builtin';
         if (captchaMode !== 'none' && !f.captchaOk) {
-          state.error = 'Complete the security check ("I’m not a robot") before submitting.';
+          state.error = 'Complete the security check ("I am not a robot") before submitting.';
           rerender();
           return;
         }
@@ -1549,7 +1416,7 @@
           nominationCertificateUploaded: f.capacity === 'nominee' ? f.nominationUploaded : undefined,
         };
 
-        const coName = selectedCompany() ? selectedCompany().name : '';
+        const coName = activeCompanyName();
         state.busy = true;
         rerender();
         try {
@@ -1597,9 +1464,6 @@
     root.querySelectorAll('[data-dsr-req-detail]').forEach((btn) => {
       btn.onclick = () => openDetailsModal(btn.dataset.dsrReqDetail);
     });
-    root.querySelectorAll('[data-dsr-chat-req]').forEach((btn) => {
-      btn.onclick = () => void openChat(btn.dataset.dsrChatReq);
-    });
   }
 
   ensureConfigPolling();
@@ -1611,6 +1475,7 @@
     getBrand() {
       return (state.portalConfig && state.portalConfig.brand) || null;
     },
+    getPortalTitle: portalTitle,
     renderBannerZone,
     render(route) {
       if (route === 'dsr-requests') return renderRequestsView();
