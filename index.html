@@ -39,14 +39,41 @@ input,select,textarea{font-family:inherit}
 .ddf-crumb{padding:12px 40px;font-size:11.5px;color:#777}
 .ddf-crumb a{color:#777;cursor:pointer;text-decoration:none}
 .ddf-crumb a:hover{text-decoration:underline}
-.c-home-hero{height:220px;background:radial-gradient(ellipse at 50% 0%,#ffffff 0%,#dedede 70%,#c4c4c4 100%);display:flex;align-items:center;justify-content:center;gap:24px;position:relative;overflow:hidden;padding:0 30px}
-.c-home-hero .eb{position:absolute;left:24px;top:18px;font-weight:800;color:var(--bp);font-size:20px;line-height:1;max-width:140px}
-.deal{background:linear-gradient(#fafafa,#e8e8e8);border:1px solid #cfcfcf;border-radius:10px;width:220px;padding:20px 18px;text-align:center;box-shadow:0 6px 16px rgba(0,0,0,.08)}
-.deal h4{font-size:19px;font-weight:800;color:#333}
-.deal .big{font-weight:800;font-size:22px;color:var(--bp);margin:12px 0}
-.deal small{font-size:11px;font-weight:700;color:#444;line-height:1.5}
-.c-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;padding:30px 40px}
-.c-tiles div{border-radius:6px;height:110px;display:flex;align-items:flex-end;padding:14px;font-weight:800;font-size:15px;color:#fff}
+.c-home-hero{background:linear-gradient(120deg,#2a0815 0%,var(--bp) 52%,var(--bs) 100%);color:#fff;display:flex;align-items:center;justify-content:space-between;gap:28px;position:relative;overflow:hidden;padding:34px 40px;border-bottom:3px solid #c9a24a}
+.c-home-hero::after{content:"";position:absolute;right:-80px;top:-80px;width:320px;height:320px;border-radius:50%;background:radial-gradient(circle,rgba(201,162,74,.22),transparent 70%);pointer-events:none}
+.c-hero-copy{max-width:340px;position:relative;z-index:1}
+.c-hero-pill{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:#f3d88c;background:rgba(255,255,255,.1);border:1px solid rgba(243,216,140,.35);padding:5px 10px;border-radius:999px;margin-bottom:12px}
+.c-home-hero h1{font-size:30px;font-weight:800;line-height:1.12;letter-spacing:-.01em;margin-bottom:8px}
+.c-home-hero p{font-size:13px;line-height:1.55;color:rgba(255,255,255,.84)}
+.c-hero-deals{display:flex;gap:16px;position:relative;z-index:1}
+.deal{background:rgba(255,255,255,.97);border:1px solid rgba(255,255,255,.6);border-top:3px solid #c9a24a;border-radius:10px;width:196px;padding:18px 16px;text-align:center;box-shadow:0 12px 28px rgba(0,0,0,.2);transition:transform .16s ease,box-shadow .16s ease}
+.deal:hover{transform:translateY(-2px);box-shadow:0 16px 32px rgba(0,0,0,.26)}
+.deal .tag{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--bs);margin-bottom:4px}
+.deal h4{font-size:15px;font-weight:800;color:#222}
+.deal .big{font-weight:800;font-size:23px;color:var(--bp);margin:8px 0 6px}
+.deal small{display:block;font-size:11px;font-weight:600;color:#555;line-height:1.4}
+.c-section{padding:28px 40px 0}
+.c-section-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:14px}
+.c-section-head h2{font-size:17px;font-weight:800;color:#1f2328;letter-spacing:-.01em}
+.c-section-head span{font-size:12px;font-weight:700;color:var(--bp)}
+.c-tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.c-tile{border-radius:8px;height:118px;display:flex;flex-direction:column;justify-content:space-between;padding:15px 16px;color:#fff;position:relative;overflow:hidden;box-shadow:0 4px 14px rgba(0,0,0,.08);transition:transform .16s ease}
+.c-tile:hover{transform:translateY(-2px)}
+.c-tile .t-tag{font-size:10px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;opacity:.78}
+.c-tile .t-name{font-weight:800;font-size:16px;line-height:1.15}
+.c-tile .t-sub{font-size:11.5px;opacity:.88;margin-top:2px;font-weight:600}
+.c-featured{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.c-item{border:1px solid #e7e7ea;border-radius:8px;padding:16px;background:#fff;display:flex;flex-direction:column;gap:8px;transition:border-color .15s ease,box-shadow .15s ease}
+.c-item:hover{border-color:#d4b36a;box-shadow:0 6px 18px rgba(0,0,0,.06)}
+.c-item-art{height:92px;border-radius:6px;background:#f8f7f5;display:flex;align-items:center;justify-content:center;position:relative}
+.c-item-badge{position:absolute;top:8px;left:8px;font-size:9.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;background:#fff;border:1px solid #e4dcc8;color:var(--bp);padding:2px 6px;border-radius:4px}
+.c-item .i-brand{font-size:10.5px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:#6b7280}
+.c-item .i-name{font-size:13.5px;font-weight:800;color:#1f2328;line-height:1.3}
+.c-item .i-meta{font-size:11.5px;color:#6b7280}
+.c-item .i-price{margin-top:auto;padding-top:6px;display:flex;align-items:baseline;gap:8px;font-weight:800;font-size:15px;color:var(--bp)}
+.c-item .i-price del{font-size:11.5px;font-weight:600;color:#9ca3af}
+.c-trust{margin:26px 40px 8px;padding:14px 20px;border:1px solid #ececef;border-radius:8px;background:#fafafa;display:grid;grid-template-columns:repeat(3,1fr);gap:16px;font-size:12px;color:#4b5563}
+.c-trust div strong{display:block;color:#1f2328;font-size:12.5px;margin-bottom:2px}
 
 /* Account & DSR Typography */
 .ddf-acct{display:grid;grid-template-columns:250px 1fr;gap:34px;padding:10px 40px 48px}
@@ -88,11 +115,14 @@ input,select,textarea{font-family:inherit}
 @keyframes tin{from{transform:translateY(10px);opacity:0}}
 
 @media (max-width: 900px) {
-  .ddf-head,.ddf-nav,.ddf-crumb,.ddf-acct,.ddf-foot{padding-left:16px;padding-right:16px}
+  .ddf-head,.ddf-nav,.ddf-crumb,.ddf-acct,.ddf-foot,.c-section{padding-left:16px;padding-right:16px}
   .ddf-search,.ddf-nav{display:none}
-  .c-home-hero{height:auto;flex-direction:column;padding:24px 16px}
-  .c-home-hero .eb{position:static;max-width:none}
-  .c-tiles{grid-template-columns:1fr 1fr;padding:18px 16px}
+  .c-home-hero{flex-direction:column;align-items:stretch;padding:24px 16px}
+  .c-hero-copy{max-width:none}
+  .c-hero-deals{flex-wrap:wrap}
+  .deal{flex:1;min-width:150px}
+  .c-tiles,.c-featured{grid-template-columns:1fr 1fr}
+  .c-trust{margin:20px 16px 4px;grid-template-columns:1fr}
   .ddf-acct{grid-template-columns:1fr;gap:20px}
   .ddf-foot .cols{grid-template-columns:1fr 1fr}
 }
@@ -199,18 +229,95 @@ function ddfHeader() {
 
 function ddfHome() {
   const floatingBanner = window.GmrDsr && window.GmrDsr.renderBannerZone ? window.GmrDsr.renderBannerZone('floating', state.route) : '';
-  return `${floatingBanner}<div class="c-home-hero">
-    <div class="eb">WINTER SALE</div>
-    <div class="deal"><h4>BUY 2 FOR</h4><div class="big">₹4,850</div><small>SELECTED SPIRITS · 1 LITRE</small></div>
-    <div class="deal"><h4>TWIN PACK</h4><div class="big">₹6,090</div><small>SELECTED WHISKY 2×1L</small></div>
-    <div class="deal"><h4>BEAUTY</h4><div class="big">UP TO 30%</div><small>SELECTED FRAGRANCES</small></div>
-  </div>
-  <div class="c-tiles">
-    <div style="background:linear-gradient(135deg,#4a2511,#a8642a)">Liquor</div>
-    <div style="background:linear-gradient(135deg,#8a1538,#d36b8c)">Beauty</div>
-    <div style="background:linear-gradient(135deg,#1c2a6e,#6f86d6)">Perfume</div>
-    <div style="background:linear-gradient(135deg,#5b3a1a,#c6913f)">Confectionery</div>
-  </div>`;
+  return `${floatingBanner}<section class="c-home-hero">
+    <div class="c-hero-copy">
+      <div class="c-hero-pill">IGI Airport · Terminal 3</div>
+      <h1>Winter Privilege Sale</h1>
+      <p>Reserve travel-exclusive spirits, fragrances, and skincare online and collect seamlessly before boarding.</p>
+    </div>
+    <div class="c-hero-deals">
+      <div class="deal"><div class="tag">Spirits</div><h4>BUY 2 FOR</h4><div class="big">₹4,850</div><small>Selected 1 Litre Bottles</small></div>
+      <div class="deal"><div class="tag">Whisky</div><h4>TWIN PACK</h4><div class="big">₹6,090</div><small>Travel Retail 2 × 1L Editions</small></div>
+      <div class="deal"><div class="tag">Fragrances</div><h4>BEAUTY</h4><div class="big">UP TO 30%</div><small>Limited Winter Gift Sets</small></div>
+    </div>
+  </section>
+  <section class="c-section">
+    <div class="c-section-head">
+      <h2>Shop by Category</h2>
+      <span>Duty Free Allowances</span>
+    </div>
+    <div class="c-tiles">
+      <div class="c-tile" style="background:linear-gradient(135deg,#4a2511,#9c5b24)">
+        <span class="t-tag">Cellar</span>
+        <div><div class="t-name">Liquor</div><div class="t-sub">Single Malts &amp; Fine Wines</div></div>
+      </div>
+      <div class="c-tile" style="background:linear-gradient(135deg,#8a1538,#cb5e82)">
+        <span class="t-tag">Skincare</span>
+        <div><div class="t-name">Beauty</div><div class="t-sub">Serums, Lip &amp; Travel Kits</div></div>
+      </div>
+      <div class="c-tile" style="background:linear-gradient(135deg,#1c2a6e,#5d74c8)">
+        <span class="t-tag">Atelier</span>
+        <div><div class="t-name">Perfume</div><div class="t-sub">Signature Eau de Parfum</div></div>
+      </div>
+      <div class="c-tile" style="background:linear-gradient(135deg,#5b3a1a,#bc8532)">
+        <span class="t-tag">Gifting</span>
+        <div><div class="t-name">Confectionery</div><div class="t-sub">Swiss &amp; Artisanal Boxes</div></div>
+      </div>
+    </div>
+  </section>
+  <section class="c-section">
+    <div class="c-section-head">
+      <h2>Travel Exclusives</h2>
+      <span>Pre-order for Departure</span>
+    </div>
+    <div class="c-featured">
+      <article class="c-item">
+        <div class="c-item-art">
+          <span class="c-item-badge">1L Exclusive</span>
+          <svg width="42" height="52" viewBox="0 0 42 52" fill="none"><rect x="16" y="4" width="10" height="7" rx="1.5" fill="#8a1538"/><path d="M14 14h14l4 8v24a2 2 0 0 1-2 2H12a2 2 0 0 1-2-2V22l4-8z" fill="#e8dcc8" stroke="#9c6b2f" stroke-width="1.4"/><rect x="14" y="27" width="14" height="11" rx="1" fill="#fff" stroke="#d4b36a"/></svg>
+        </div>
+        <div class="i-brand">Highland Reserve</div>
+        <div class="i-name">12 Year Single Malt Whisky</div>
+        <div class="i-meta">1000 ml · Travel Edition</div>
+        <div class="i-price">₹4,390 <del>₹5,200</del></div>
+      </article>
+      <article class="c-item">
+        <div class="c-item-art">
+          <span class="c-item-badge">Save 25%</span>
+          <svg width="44" height="52" viewBox="0 0 44 52" fill="none"><rect x="17" y="6" width="10" height="6" rx="1" fill="#1c2a6e"/><rect x="11" y="14" width="22" height="32" rx="4" fill="#f3e6ec" stroke="#8a1538" stroke-width="1.4"/><circle cx="22" cy="30" r="5" fill="#fff" stroke="#c9a24a"/></svg>
+        </div>
+        <div class="i-brand">Maison Lumière</div>
+        <div class="i-name">Velvet Neroli Eau de Parfum</div>
+        <div class="i-meta">100 ml · Gift Box</div>
+        <div class="i-price">₹6,850 <del>₹9,100</del></div>
+      </article>
+      <article class="c-item">
+        <div class="c-item-art">
+          <span class="c-item-badge">Duo Set</span>
+          <svg width="48" height="52" viewBox="0 0 48 52" fill="none"><rect x="10" y="16" width="13" height="28" rx="3" fill="#fff" stroke="#1c2a6e" stroke-width="1.4"/><rect x="25" y="20" width="13" height="24" rx="3" fill="#e9eefb" stroke="#1c2a6e" stroke-width="1.4"/><rect x="13" y="11" width="7" height="5" fill="#c9a24a"/><rect x="28" y="15" width="7" height="5" fill="#c9a24a"/></svg>
+        </div>
+        <div class="i-brand">Botanique Paris</div>
+        <div class="i-name">Hydra-Repair Travel Serum Duo</div>
+        <div class="i-meta">2 × 50 ml · Cabin Friendly</div>
+        <div class="i-price">₹5,490 <del>₹7,200</del></div>
+      </article>
+      <article class="c-item">
+        <div class="c-item-art">
+          <span class="c-item-badge">Assorted</span>
+          <svg width="48" height="52" viewBox="0 0 48 52" fill="none"><rect x="8" y="16" width="32" height="26" rx="4" fill="#f6ead7" stroke="#8a5a2b" stroke-width="1.4"/><path d="M8 26h32M24 16v26" stroke="#c9a24a" stroke-width="2"/><circle cx="24" cy="26" r="3.5" fill="#8a1538"/></svg>
+        </div>
+        <div class="i-brand">Alpine Confiserie</div>
+        <div class="i-name">Gold Hazelnut Praline Tin</div>
+        <div class="i-meta">450 g · Airport Exclusive</div>
+        <div class="i-price">₹2,150 <del>₹2,650</del></div>
+      </article>
+    </div>
+  </section>
+  <section class="c-trust">
+    <div><strong>100% Authentic Duty Free</strong>Sourced directly from authorised international houses.</div>
+    <div><strong>Reserve Online, Collect at Gate</strong>Skip the queue at Terminal 3 Departure &amp; Arrival counters.</div>
+    <div><strong>Protected Privacy Rights</strong>Manage your personal data requests anytime in Privacy &amp; Account.</div>
+  </section>`;
 }
 
 function ddfFooter() {
@@ -241,6 +348,9 @@ function ddfFooter() {
 }
 
 function renderApp() {
+  const B = getBrand();
+  if (B && B.primary) document.documentElement.style.setProperty('--bp', B.primary);
+  if (B && B.secondary) document.documentElement.style.setProperty('--bs', B.secondary);
   const root = document.getElementById('ddfRoot');
   const isDsr = Boolean(window.GmrDsr && window.GmrDsr.isDsrRoute(state.route));
   if (!isDsr && window.GmrDsr && window.GmrDsr.stopPolling) {

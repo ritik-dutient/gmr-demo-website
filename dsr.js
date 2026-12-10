@@ -64,6 +64,20 @@
       desc: 'Erase data we no longer need, unless the law requires us to keep it.',
       on: true,
     },
+    {
+      k: 'grievance',
+      section: 'SECTION 13',
+      label: 'Raise a grievance',
+      desc: 'Tell us if we have not met a privacy obligation or if you have a concern.',
+      on: true,
+    },
+    {
+      k: 'nomination',
+      section: 'SECTION 14',
+      label: 'Nominate another individual',
+      desc: 'Appoint someone to exercise your privacy rights on your behalf in case of death or incapacity.',
+      on: true,
+    },
   ];
 
   const esc = (s) =>
@@ -150,7 +164,7 @@
 
   function freshForm() {
     return {
-      kind: null, // 'access' | 'correction' | 'erasure'
+      kind: null, // 'access' | 'correction' | 'erasure' | 'grievance' | 'nomination'
       capacity: 'data-subject', // 'data-subject' | 'nominee'
       categories: ['Customers'],
       description: '',
@@ -624,20 +638,59 @@
     const rawTiles = (pc && pc.portal && Array.isArray(pc.portal.tiles) && pc.portal.tiles.length)
       ? pc.portal.tiles
       : DEFAULT_RIGHT_CARDS;
-    return rawTiles.filter((t) => ['access', 'correction', 'erasure'].includes(t.k) && t.on !== false);
+    const byKey = new Set(rawTiles.map((t) => t.k));
+    const merged = rawTiles.slice();
+    for (const def of DEFAULT_RIGHT_CARDS) {
+      if (!byKey.has(def.k)) merged.push(def);
+    }
+    return merged.filter((t) => ['access', 'correction', 'erasure', 'grievance', 'nomination'].includes(t.k) && t.on !== false);
+  }
+
+  function rightSectionLabel(kind) {
+    if (kind === 'access') return 'SECTION 11';
+    if (kind === 'correction' || kind === 'erasure') return 'SECTION 12';
+    if (kind === 'grievance') return 'SECTION 13';
+    if (kind === 'nomination') return 'SECTION 14';
+    return 'SECTION 11';
   }
 
   function effectiveFormFields(kind) {
     const pc = state.portalConfig;
-    const list = pc && pc.form && pc.form.fields && Array.isArray(pc.form.fields[kind])
-      ? pc.form.fields[kind]
-      : [
-          { k: 'as', label: 'Who is this request for?', type: 'builtin', req: false, on: true },
-          { k: 'types', label: 'How are you connected to us?', type: 'builtin', req: true, on: true },
-          { k: 'note', label: 'Anything we should know? (optional)', type: 'builtin', req: false, on: true },
-          { k: 'channel', label: 'Where should we send the reply?', type: 'builtin', req: false, on: true },
-        ];
-    return list.filter((f) => f.on !== false);
+    if (pc && pc.form && pc.form.fields && Array.isArray(pc.form.fields[kind])) {
+      return pc.form.fields[kind].filter((f) => f.on !== false);
+    }
+    if (kind === 'grievance') {
+      return [
+        { k: 'as', label: 'Who is this request for?', type: 'builtin', req: false, on: true },
+        { k: 'types', label: 'How are you connected to us?', type: 'builtin', req: true, on: true },
+        {
+          k: 'x_concern',
+          label: 'What is your concern about?',
+          type: 'select',
+          opts: 'Delay or no reply,Incomplete or wrong information,Consent or data misuse,Other concern',
+          req: true,
+          on: true,
+        },
+        { k: 'note', label: 'Anything we should know? (optional)', type: 'builtin', req: false, on: true },
+        { k: 'channel', label: 'Where should we send the reply?', type: 'builtin', req: false, on: true },
+      ];
+    }
+    if (kind === 'nomination') {
+      return [
+        { k: 'types', label: 'How are you connected to us?', type: 'builtin', req: true, on: true },
+        { k: 'x_nominee_name', label: 'Nominee full name', type: 'text', req: true, on: true },
+        { k: 'x_nominee_email', label: 'Nominee email address', type: 'text', req: true, on: true },
+        { k: 'x_nominee_rel', label: 'Relationship to you', type: 'text', req: true, on: true },
+        { k: 'note', label: 'Anything we should know? (optional)', type: 'builtin', req: false, on: true },
+        { k: 'channel', label: 'Where should we send the reply?', type: 'builtin', req: false, on: true },
+      ];
+    }
+    return [
+      { k: 'as', label: 'Who is this request for?', type: 'builtin', req: false, on: true },
+      { k: 'types', label: 'How are you connected to us?', type: 'builtin', req: true, on: true },
+      { k: 'note', label: 'Anything we should know? (optional)', type: 'builtin', req: false, on: true },
+      { k: 'channel', label: 'Where should we send the reply?', type: 'builtin', req: false, on: true },
+    ];
   }
 
   function renderDynamicField(field) {
@@ -804,11 +857,9 @@
           ${tiles.map((t) => {
             const typeRule = pc && pc.types && pc.types[t.k];
             const isDisabled = typeRule ? typeRule.on === false : false;
-            const sec = t.k === 'access' ? 'SECTION 11' : 'SECTION 12';
+            const sec = rightSectionLabel(t.k);
             const cls = `dsr-rcard${state.form.kind === t.k ? ' on' : ''}${isDisabled ? ' disabled' : ''}`;
-            const phase2 = t.k !== 'access' ? '<span class="dsr-sbx">PHASE 2: INTAKE ONLY</span>' : '';
             return `<button type="button" class="${cls}" style="border-radius:${radius}px" data-dsr-right="${esc(t.k)}" ${isDisabled ? 'disabled aria-disabled="true"' : ''}>
-              ${phase2}
               <div class="dsr-sec">${sec}</div>
               <h4>${esc(t.label)}</h4>
               <p>${esc(t.desc)}</p>
@@ -827,6 +878,8 @@
   function requestTypeLabel(req) {
     if (req.requestType === 'correction') return 'Correct or update my data (Section 12)';
     if (req.requestType === 'erasure') return 'Erase my data (Section 12)';
+    if (req.requestType === 'grievance') return 'Raise a grievance (Section 13)';
+    if (req.requestType === 'nomination') return 'Nominate another individual (Section 14)';
     return 'Access a summary of my data (Section 11)';
   }
 
