@@ -526,7 +526,7 @@
         <h3 style="font-size:17px;font-weight:800;margin-bottom:4px">Verify your identity</h3>
         <p class="ddf-sub">${f.otpBypassed ? 'Demo customer account detected (OTP bypassed).' : `We sent a 6-digit verification code to ${esc(f.email)}.`}</p>
         ${f.otpBypassed
-          ? '<p style="font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:10px 12px;margin-top:14px">Click <b>Verify &amp; Continue</b> to open your Data Principal workspace.</p>'
+          ? '<p style="font-size:12.5px;color:#166534;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:10px 12px;margin-top:14px">Click <b>Verify &amp; Continue</b> to raise your request.</p>'
           : `<div class="dsr-field">
               <label for="dsrOtpCode">6-digit email verification code</label>
               <input id="dsrOtpCode" class="dsr-input dsr-otp-input" inputmode="numeric" maxlength="6" placeholder="000000" value="${esc(f.otp)}" />
@@ -581,7 +581,7 @@
         <span>Reference</span><b>${esc(a.id)}</b>
         <span>Request</span><b>${esc(a.typeLabel)}</b>
         <span>Received</span><b>${esc(a.submitted)}</b>
-        <span>We will reply by</span><b>${esc(a.deadline)}</b>
+        <span>We will reply before</span><b>${esc(a.deadline)}</b>
       </div>
       <div class="dsr-actions">
         <button type="button" class="dsr-btn" id="dsrAckTrackBtn">TRACK THIS REQUEST</button>
@@ -839,9 +839,14 @@
     const cols = pCfg.layout === 'list' ? 1 : (Number(pCfg.cols) === 3 ? 3 : 2);
     const radius = Number.isFinite(Number(pCfg.radius)) ? Number(pCfg.radius) : 10;
 
+    const legacyIntro = 'Choose what you would like to do. We reply within the time limit shown for each request. To withdraw a consent you gave us, for example for offers by email, use Privacy & Consent in your account instead.';
+    const resolvedIntro = (pCfg.intro && pCfg.intro !== legacyIntro)
+      ? pCfg.intro
+      : 'Choose what you would like to do.';
+
     const intro = `<div class="ddf-eyebrow">Digital Personal Data Protection Act, 2023</div>
       <div class="ddf-title">${esc(pCfg.title || 'Your privacy rights')}</div>
-      ${pCfg.intro ? `<div class="ddf-sub">${esc(pCfg.intro)}</div>` : ''}`;
+      ${resolvedIntro ? `<div class="ddf-sub">${esc(resolvedIntro)}</div>` : ''}`;
 
     if (state.loading && !state.booted) {
       return accountShell('dsr-rights', portalTitle(), `${intro}<p class="ddf-sub" style="margin-top:18px">Checking session…</p>`);
@@ -883,12 +888,12 @@
   }
 
   function requestStepProgress(req) {
-    if (req.stageKey === 'recorded') return { step: 0, msg: `We have recorded your request and will reply by ${req.deadline}.` };
+    if (req.stageKey === 'recorded') return { step: 0, msg: `We have recorded your request and will reply before ${req.deadline}.` };
     if (req.status === 'rejected') return { step: 1, msg: `We could not confirm your identity, so we closed this request.${req.rejectionReason ? ` Reason: ${req.rejectionReason}` : ''}` };
     if (req.status === 'delivered') return { step: 4, msg: `Your response is ready. ${req.releasedCount ?? 0} item(s) disclosed, ${req.withheldCount ?? 0} withheld.` };
     if ((req.stageIndex || 1) >= 5) return { step: 3, msg: 'Our Privacy Office has reviewed your response.' };
     if ((req.stageIndex || 1) <= 1) return { step: 1, msg: 'Our Privacy Office is confirming your identity.' };
-    return { step: 2, msg: `Our teams are gathering your information. We will reply by ${req.deadline}.` };
+    return { step: 2, msg: `Our teams are gathering your information. We will reply before ${req.deadline}.` };
   }
 
   function renderRequestCard(req) {
