@@ -98,7 +98,11 @@
   }
 
   function isDemoHost() {
-    return isLocalHost() || location.hostname.endsWith('.vercel.app');
+    return (
+      isLocalHost()
+      || location.hostname.endsWith('.vercel.app')
+      || location.hostname === 'gmr-dsr-demo.dutientlabs.ai'
+    );
   }
 
   function resolveApiBase() {
